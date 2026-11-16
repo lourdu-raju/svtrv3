@@ -1,0 +1,26 @@
+# Build
+*.pdf
+*.dvi
+*.ps
+*.aux
+*.log
+*.out
+*.synctex.gz
+
+# Python
+*.pyc
+__pycache__/
+*.egg-info/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+
+# Results and outputs
+results/
+outputs/
+figures/generated/
