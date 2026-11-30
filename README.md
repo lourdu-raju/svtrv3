@@ -1,39 +1,164 @@
 # SVTRv3 Lamp Reconstruction
 
-**This repository trains lamp-state reconstruction and clean-ink reconstruction
-from cropped meter displays.** Both branches are enabled by default in the Python
-API, CLI, model configuration, and shipped training recipes.
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.10%2B-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Quality](https://github.com/lourdu-raju/svtrv3-paper/actions/workflows/quality.yml/badge.svg)](https://github.com/lourdu-raju/svtrv3-paper/actions/workflows/quality.yml)
+[![Tests](https://img.shields.io/badge/tests-pytest%20suite-brightgreen)](https://github.com/lourdu-raju/svtrv3-paper/tree/main/tests)
+[![License](https://img.shields.io/badge/license-Proprietary-6f42c1)](SECURITY.md)
+[![Repo](https://img.shields.io/badge/repo-private-6c757d)](https://github.com/lourdu-raju/svtrv3-paper)
 
-Each digit cell has eight predicted lamps: `a, b, c, d, e, f, g, dp`. Digit labels
-provide segment targets automatically. A nine-view SVTR backbone supplies shared
-features; character CTC supplies alignment; the lamp head learns segment states
-and contributes evidence to legal-pattern repair. A clean-ink decoder supplies
-an additional reconstruction objective during training.
+> **Production-ready training and operations codebase for reading meter displays
+> with SVTRv3.** It combines nine view fusion, character CTC, seven-segment lamp
+> reconstruction, clean-ink supervision, guarded repair, and audited exports.
 
-Private/team use · single CPU or GPU · Python 3.10+ · Python 3.12 recommended.
-Inputs are meter crops, not full photographs requiring a detector.
+`meter OCR` · `scene text recognition` · `seven-segment display` · `CTC` · `PyTorch` · `ONNX` · `model training` · `inference`
 
-[Architecture](docs/ARCHITECTURE.md) · [Lamp audit](docs/LAMP_RECONSTRUCTION.md)
-· [Checkpoint contracts](docs/CHECKPOINTS.md) · [Security](SECURITY.md)
-· [Validation](docs/VALIDATION.md) · [Research](docs/RESEARCH.md)
+<p align="center">
+  <img src="docs/assets/pipeline.gif" alt="Animated SVTRv3 pipeline: a meter crop becomes nine views, flows through a ViewGate and SVTR backbone, then branches into CTC, eight-lamp, and clean-ink heads before guarded repair, JSONL output, and ONNX export" width="960">
+</p>
 
-For the experimental independent-cell training path and ON/OFF balancing, see
-[the lamp upgrade](docs/LAMP_RECONSTRUCTION.md#independent-cell-training-upgrade).
-Its recipe is `configs/lampctc_balanced.yaml`; it is not yet validated as an
-accuracy improvement over the default architecture.
+<p align="center">
+  <em>End-to-end pipeline. Regenerate the animation with <code>make assets</code>.</em>
+</p>
 
-## Primary architecture
+---
+
+## Contents
+
+- [Why this repository](#why-this-repository)
+- [At a glance](#at-a-glance)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [How it works](#how-it-works)
+- [Dataset contract](#dataset-contract)
+- [CLI reference](#cli-reference)
+- [Python API](#python-api)
+- [Training recipes](#training-recipes)
+- [Inference output](#inference-output)
+- [Exports and deployment](#exports-and-deployment)
+- [Safety and compatibility](#safety-and-compatibility)
+- [Evidence and limits](#evidence-and-limits)
+- [Documentation map](#documentation-map)
+- [Development](#development)
+
+## Why this repository
+
+Digit-only CTC reading can fail when a meter segment is obscured, washed out, or
+misread. This codebase treats each digit cell as **eight observable lamps**
+(`a, b, c, d, e, f, g, dp`) and learns them directly from digit/decimal labels.
+
+- **Nine-view front end.** Complementary luminance, contrast, colour, ink,
+  retinex, and saturation channels are fused by a learned `ViewGate`.
+- **Segment supervision without extra annotations.** Digit labels are converted
+  into per-cell lamp targets; a decimal lights the preceding cell's `dp`.
+- **Three learning signals.** CTC supplies alignment, the lamp head reconstructs
+  segment states, and a training-only decoder reconstructs aligned clean ink.
+- **Guarded inference.** Lamp probabilities and legal-pattern mass are preserved;
+  repair only changes a reading when independent gates agree.
+- **Operational by design.** Safe checkpoint loading, hash verification, atomic
+  artifacts, persisted splits, JSONL diagnostics, and ONNX parity gates.
+
+This is the maintained **training + ops** repository for the current nine-view
+SVTRv3 architecture. It is not a paper draft or a research-artifact dump.
+
+## At a glance
+
+| Item | Contract |
+| --- | --- |
+| Input | Bounded `uint8` RGB meter crops, not full photographs requiring a detector |
+| Labels | `labels.txt`: relative path + reading (digits and attached decimals) |
+| Core model | Nine-view `ViewGate` → SVTR backbone → feature rearrangement |
+| Heads | Character CTC, eight-lamp segment head, training-only clean-ink decoder |
+| Outputs | Text, confidence, cell lamps, legal mass, repair decisions, diagnostics |
+| Default output format | JSONL; CSV is available for compact reading-only results |
+| Training | Scratch, fine-tune, and exact resume from a saved run directory |
+| Exports | Stripped inference checkpoint or ONNX bundle with parity checks |
+| Runtime | Python 3.10+, PyTorch 2.10+ for restricted checkpoint loading |
+| Hardware | Single CPU or single GPU; no detector or service dependency |
+
+## Install
+
+Install a PyTorch build matching your hardware first. Safe checkpoint loading
+requires PyTorch 2.10 or newer. The lockfile records dependency versions and
+hashes.
+
+```bash
+uv sync --frozen                 # training and PyTorch inference
+uv sync --frozen --extra export  # add CPU ONNX export/inference
+# On supported Linux hosts:
+uv sync --frozen --extra export-gpu
+```
+
+Use one ONNX Runtime profile per environment. GPU training does **not** require
+the GPU ONNX Runtime package. Prefix commands with `uv run --frozen` to use the
+managed environment, or activate it:
+
+```bash
+source .venv/bin/activate
+```
+
+Editable pip installation is also supported:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[export]'
+```
+
+## Quick start
+
+Train with the primary reconstruction recipe:
+
+```bash
+svtrv3 train --data /path/to/meter-data \
+  --config configs/reconstruction.yaml \
+  --project /path/outside/repo/runs \
+  --name lamps
+```
+
+Evaluate the best checkpoint on the saved test split:
+
+```bash
+svtrv3 val --ckpt /path/outside/repo/runs/lamps/best.pth \
+  --data /path/to/meter-data \
+  --split test
+```
+
+Read a directory of crops and retain lamp diagnostics:
+
+```bash
+svtrv3 predict --ckpt /path/outside/repo/runs/lamps/best.pth \
+  --src /path/to/crops \
+  --out /path/to/predictions.jsonl \
+  --device cpu \
+  --views cpu
+```
+
+Export an audited ONNX bundle:
+
+```bash
+svtrv3 export --ckpt /path/outside/repo/runs/lamps/best.pth \
+  --format onnx \
+  --out /path/to/lamps-onnx \
+  --parity-dir /path/to/real-crops \
+  --device cpu
+```
+
+`python -m svtrv3 ...` is equivalent to the `svtrv3` console command.
+
+## How it works
 
 ```mermaid
 flowchart TD
-    RGB[RGB meter crop] --> Spatial[Shared spatial transforms]
-    Spatial --> Clean[Aligned clean ink target]
-    Spatial --> Appearance[Training appearance corruption]
-    Appearance --> Views[Nine views and learned fusion]
-    Views --> Backbone[SVTR backbone]
+    RGB[RGB meter crop] --> Spatial[Shared geometry and canvas padding]
+    Spatial --> Clean[Aligned clean-ink target]
+    Spatial --> Aug[Training appearance corruption]
+    Aug --> Views[Nine views]
+    Views --> Gate[ViewGate learned fusion]
+    Gate --> Backbone[SVTR backbone]
     Backbone --> FRM[Feature rearrangement]
-    FRM --> Lamps[Eight lamp logits per timestep]
     FRM --> CTC[Character CTC alignment]
+    FRM --> Lamps[Eight lamp logits per timestep]
     Labels[Digit and decimal labels] --> Targets[Per-cell lamp targets]
     Labels --> CTC
     CTC --> Posterior[Detached label-constrained occupancies]
@@ -42,41 +167,43 @@ flowchart TD
     Lamps --> LampLoss
     Lamps --> Repair[Legal-pattern evidence fusion]
     CTC --> Repair
-    Repair --> Output[Cell lamps, repairs and reading]
-    Backbone --> Ink[Clean-ink decoder: training only]
+    Repair --> Output[Reading, lamps, legal mass, repairs]
+    Backbone --> Ink[Training-only ink decoder]
     Clean --> InkLoss[Ink reconstruction loss]
     Ink --> InkLoss
 ```
 
-Lamp reconstruction is a core supervised branch. CTC and semantic guidance
-support alignment and reading; they do not replace the lamp objective.
-The ink decoder and semantic guidance are training-only. Inference retains lamp
-probabilities and repair diagnostics. Pixel-level ink maps are not included in
-the inference export.
+### The nine views
 
-## Installation
+Order is part of the model contract. Do not reorder them without an explicit
+checkpoint migration.
 
-Install a PyTorch build for your hardware. Safe checkpoint loading requires
-PyTorch 2.10 or newer. The lockfile records dependency versions and hashes.
-
-```bash
-uv sync --frozen                         # training and PyTorch inference
-uv sync --frozen --extra export          # add CPU ONNX export/inference
-# Alternative, when the platform supports its wheels:
-uv sync --frozen --extra export-gpu
+```text
+luma · clahe · specular_free · lab_a · ink · retinex · saturation · lab_b · local_contrast
 ```
 
-Use one ONNX Runtime profile per environment. GPU training does not require the
-GPU ONNX Runtime package. With uv, prefix commands below with `uv run --frozen`
-and retain your chosen extra. Editable pip installation is also supported:
+- `luma`, `clahe`, and `local_contrast` respond to intensity and uneven lighting.
+- `specular_free`, `retinex`, and `ink` target glare and printed-ink structure.
+- `lab_a`, `lab_b`, and `saturation` retain colour information lost in grayscale.
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[export]'
-```
+The CPU reference in `views.py` and the accelerated implementation in
+`views_gpu.py` are tested against each other.
 
-## Dataset
+### Objectives
+
+| Objective | Active when | Purpose |
+| --- | --- | --- |
+| Character CTC | Training from epoch one | Sequence alignment and reading supervision |
+| Lamp reconstruction | Training from epoch one | Eight-segment state recovery per cell |
+| Clean-ink reconstruction | Training from epoch one | Aligned pixel-level supervision |
+| Semantic guidance | Training, later epochs | Auxiliary feature guidance |
+| Repair gates | Inference | Conservatively reconcile CTC and lamp evidence |
+
+Lamp and ink losses ramp over eight and five epochs respectively. Alignment
+warmup lasts 60 epochs. The ink decoder and semantic guidance are stripped from
+inference exports; lamp probabilities and repair diagnostics are retained.
+
+## Dataset contract
 
 ```text
 meter-data/
@@ -86,42 +213,47 @@ meter-data/
   labels.txt
 ```
 
-`labels.txt` uses an actual tab between relative filename and reading:
+`labels.txt` uses a real tab between the relative filename and the reading:
 
 ```text
 crop_001.jpg	001234.5
 nested/crop_002.png	000078
 ```
 
-Leading zeros remain text. Labels contain digits and decimal points attached to
-a preceding digit; there are no separate segment annotations. A decimal sets the
-preceding cell's `dp` target. Repeated digits remain separate cells.
-
-Images must resolve inside `images/`. Escaping paths/symlinks and duplicate names
-are rejected. Retained unreadable crops fail explicitly. Inputs are bounded to
-64 MiB per file and 16 megapixels per crop. Python arrays must be `uint8` RGB.
-Impossible CTC lengths fail instead of silently losing supervision.
+- Leading zeros remain text.
+- Labels contain digits and decimals attached to a preceding digit.
+- A decimal lights the preceding cell's `dp` target.
+- Repeated digits stay separate cells.
+- Names must resolve inside `images/`; escaping paths and symlinks are rejected.
+- Unreadable retained crops fail explicitly.
+- Limits: 64 MiB per file and 16 megapixels per crop.
+- Arrays passed to the Python API must be `uint8` RGB.
+- Impossible CTC lengths fail instead of silently dropping supervision.
 
 Meter/upload identities join related crops into groups before splitting. Saved
 split membership and manifest fingerprints protect resume from changed names,
-labels or identity keys; they do not fingerprint image bytes. Keep a fresh final
-benchmark out of every training and tuning stage. Filename grouping cannot prove
-that an initialization checkpoint never saw an image.
+labels, or identity keys; they do not fingerprint image bytes. Keep a fresh
+final benchmark out of every training and tuning stage.
 
-## Train lamp reconstruction
+## CLI reference
 
-No YAML is required to enable reconstruction:
+| Command | Purpose | Common options |
+| --- | --- | --- |
+| `svtrv3 train` | Train a new reconstruction model | `--data`, `--config`, `--project`, `--name`, `--epochs`, `--device` |
+| `svtrv3 finetune` | Start a fresh run from a checkpoint | `--ckpt`, `--data`, `--config`, `--project` |
+| `svtrv3 resume` | Continue from `last.pth` with the saved recipe | `--run`, `--data`, `--epochs`, `--reset-patience` |
+| `svtrv3 val` | Evaluate a saved split | `--ckpt`, `--data`, `--split`, `--batch` |
+| `svtrv3 predict` | Read crops to JSONL or CSV | `--ckpt`, `--src`, `--out`, `--format`, `--views`, `--repair-margin` |
+| `svtrv3 export` | Write an inference checkpoint or ONNX bundle | `--format`, `--out`, `--parity-dir`, `--opset`, `--tol` |
+| `svtrv3 info` | Inspect model/checkpoint metadata as JSON | `--ckpt` |
 
-```bash
-svtrv3 train --data /path/to/meter-data --project /path/outside/repo/runs --name lamps
-```
+Compatibility aliases remain available: `export-ckpt`, `export-onnx`, and
+`--resume` on the training command. Run `svtrv3 --help` or
+`svtrv3 <command> --help` for the complete option set.
 
-The primary explicit recipe is equivalent to the training defaults:
+## Python API
 
-```bash
-svtrv3 train --data /path/to/meter-data --config configs/reconstruction.yaml \
-  --project /path/outside/repo/runs --name lamps
-```
+Train or fine-tune:
 
 ```python
 from svtrv3 import SVTR
@@ -133,57 +265,11 @@ best = model.train(
     project="/path/outside/repo/runs",
     name="lamps",
 )
+
+SVTR(best).finetune("/path/to/new-data", project="/path/to/runs", name="lamps-ft")
 ```
 
-Defaults enable `use_lamps` and `use_ink`, with positive lamp/ink weights and
-both objectives starting at epoch one. Lamp loss ramps over eight epochs; ink
-loss ramps over five. Alignment warmup lasts 60 epochs, while semantic guidance
-starts later. Digital augmentation generates spatially aligned clean/corrupted
-pairs. The default batch is 32 with one accumulation step and compilation off.
-These are starting settings, not guaranteed optimal settings for your dataset.
-
-| Recipe | Purpose |
-| --- | --- |
-| `configs/reconstruction.yaml` | Primary scratch lamp + clean-ink reconstruction |
-| `configs/finetune.yaml` | Adapt reconstruction weights in a new run |
-| `configs/scratch_reconstruction.yaml` | Recorded small-subset diagnostic, without image augmentation |
-| `configs/scratch.yaml` | Compatibility name for the primary scratch recipe |
-
-Other historical recipe filenames remain available with reconstruction enabled.
-The factorized Lamp-CTC variant is experimental; auxiliary eight-lamp supervision
-and repair are the primary workflow.
-
-## Fine-tune and resume
-
-```bash
-svtrv3 finetune --ckpt /path/to/best.pth --data /path/to/new-data \
-  --config configs/finetune.yaml --project /path/outside/repo/runs --name lamps-ft
-
-svtrv3 resume --run /path/outside/repo/runs/lamps --epochs 150
-```
-
-```python
-SVTR("/path/to/best.pth").finetune("/path/to/new-data", project="/path/to/runs")
-SVTR().resume("/path/to/runs/lamps", epochs=150)
-```
-
-Fine-tuning creates fresh optimizer/scheduler/EMA state. Starting from an older
-recognition checkpoint initializes missing lamp/ink heads while requiring shared
-weights to match. Resume restores the saved architecture and recipe, model,
-optimizer, scheduler, scaler, EMA, history and available RNG state. It does not
-silently upgrade an old run to new reconstruction defaults. Use fine-tuning to
-change the architecture. `--epochs` is the target total, not additional epochs;
-changing it changes the remaining cosine schedule. Resume requires `last.pth`.
-
-## Inspect lamp predictions
-
-```bash
-svtrv3 predict --ckpt /path/to/best.pth --src /path/to/crops \
-  --out /path/to/predictions.jsonl --device cpu --views cpu
-```
-
-JSONL is the default so lamp probabilities, legal mass and repair decisions are
-preserved. Use `--format csv` explicitly for the compact reading-only CSV format.
+Stream predictions with reused weights and bounded memory:
 
 ```python
 from svtrv3 import SEGMENT_NAMES, SVTR, text_to_lamps
@@ -193,106 +279,189 @@ print(text_to_lamps("12.3"))  # three cells; the second has dp lit
 
 with SVTR("/path/to/best.pth") as model:
     for result in model.stream("/path/to/crops", device="cpu", views="cpu"):
-        print(result["cell_lamps"], result["repairs"], result["text"])
+        print(result["text"], result["cell_lamps"], result["repairs"])
 ```
 
-Lamp values are predicted probabilities. Legal-pattern mass indicates how much
-lamp evidence lies on valid digit patterns. Neither is a calibrated guarantee
-of correctness. Repair can change a digit or insert a decimal when its evidence
-passes the configured gates. `repair(..., min_margin=...)` rejects evidence below
-the requested margin with `ValueError`.
+Export an inference checkpoint. For human-readable metadata, use
+`svtrv3 info --ckpt /path/to/best.pth`.
 
-New models use `decode_repair_margin: 0.5`. A digit repair requires the independent
-lamp winner to agree with the fused winner, a sufficient lamp likelihood gap,
-and a character confidence below 0.90. Weak or conflicting proposals retain the
-character digit. Decimal insertion still has its separate confidence gates.
-This prevents some bad repairs; it is not a guarantee that accepted repairs are
-correct.
+```python
+model = SVTR("/path/to/best.pth")
+model.export("/path/to/lamps-inference.pth", format="checkpoint")
+```
 
-Older checkpoints preserve their original decoder unless explicitly overridden.
-Enable the guard without retraining or rewriting those weights:
+## Training recipes
+
+| Recipe | Purpose |
+| --- | --- |
+| `configs/reconstruction.yaml` | Primary scratch lamp + clean-ink reconstruction |
+| `configs/finetune.yaml` | Adapt reconstruction weights in a fresh run |
+| `configs/scratch_reconstruction.yaml` | Small-subset diagnostic without image augmentation |
+| `configs/scratch.yaml` | Compatibility name for the primary scratch recipe |
+| `configs/lampctc_balanced.yaml` | Experimental independent-cell training with ON/OFF balancing |
+
+Defaults enable `use_lamps` and `use_ink`, with positive weights and both
+objectives starting at epoch one. Digital augmentation generates spatially
+aligned clean/corrupted pairs. The default batch is 32 with one accumulation
+step and compilation off.
+
+These are starting settings, not guaranteed optimal settings for every dataset.
+The factorized Lamp-CTC variant is experimental. Auxiliary eight-lamp
+supervision plus guarded repair is the primary workflow.
+
+### Resume semantics
+
+Fine-tuning creates fresh optimizer, scheduler, and EMA state. Starting from an
+older recognition checkpoint initializes missing lamp/ink heads while requiring
+shared weights to match.
+
+Resume restores the saved architecture and recipe, model, optimizer, scheduler,
+scaler, EMA, history, and available RNG state. It does not silently upgrade an
+old run to new reconstruction defaults. Use fine-tuning to change the
+architecture. `--epochs` is the **target total**, not additional epochs, and
+changing it changes the remaining cosine schedule. Resume requires `last.pth`.
+
+## Inference output
+
+JSONL is the default because compact CSV cannot preserve lamp evidence. Each
+line includes the reading plus diagnostics:
+
+```json
+{
+  "path": "crop_001.jpg",
+  "text": "001234.5",
+  "confidence": 0.91,
+  "bin": "...",
+  "agreement": 0.98,
+  "cell_lamps": [[0.99, 0.02, 0.01, 0.98, 0.01, 0.97, 0.99, 0.01]],
+  "legal_mass": [0.97],
+  "legal_mass_median": 0.96,
+  "repairs": [],
+  "per_canvas": [{"text": "001234.5", "confidence": 0.91, "bin": "..."}]
+}
+```
+
+Lamp values are predicted probabilities, not calibrated guarantees. Legal mass
+indicates how much lamp evidence lies on valid digit patterns. Repair can change
+a digit or insert a decimal only when the configured gates pass. Weak or
+conflicting proposals retain the character digit.
+
+New models use `decode_repair_margin: 0.5`. A digit repair requires the
+independent lamp winner to agree with the fused winner, a sufficient lamp
+likelihood gap, and character confidence below 0.90. Decimal insertion has its
+separate confidence gates. Older checkpoints preserve their original decoder
+unless explicitly overridden:
 
 ```bash
 svtrv3 predict --ckpt /path/to/best.pth --src /path/to/crops \
   --out /path/to/predictions.jsonl --repair-margin 0.5
 ```
 
-The Python equivalent is `model.predict(crops, repair_margin=0.5)`. This works
-with PyTorch checkpoints and ONNX bundles. Zero requests legacy fusion.
+`model.predict(crops, repair_margin=0.5)` is the Python equivalent. Zero
+requests legacy fusion.
 
-## Validate
-
-```bash
-svtrv3 val --ckpt /path/to/best.pth --data /path/to/meter-data --split test
-```
-
-Validation uses the same decoder as inference. Track lamp/ink training losses,
-exact reading accuracy, CER, and `blank_rate`. `exact_plain` is a diagnostic
-comparison against character-only decoding. Best selection prioritizes exact
-match, then lower CER, then lower sample-weighted validation CTC loss. History
-records actual `lr` and scheduled `next_lr`. All-blank validation warns every
-five epochs; decreasing loss alone is not successful reconstruction.
-
-## Exports
+## Exports and deployment
 
 ```bash
+# Stripped PyTorch inference checkpoint
 svtrv3 export --ckpt /path/to/best.pth --out /path/to/lamps-inference.pth
-svtrv3 export --ckpt /path/to/best.pth --format onnx --out /path/to/lamps-onnx \
-  --parity-dir /path/to/real-crops --device cpu
+
+# ONNX bundle, one fixed-spatial graph per canvas with dynamic batch
+svtrv3 export --ckpt /path/to/best.pth --format onnx \
+  --out /path/to/lamps-onnx \
+  --parity-dir /path/to/real-crops \
+  --device cpu
 ```
 
-Both formats retain the lamp head and its decoding settings. Training-only ink
-and semantic-guidance weights are stripped. ONNX exposes `log_probs` and
-`lamp_probs`, one fixed-spatial graph per canvas with dynamic batch. Supplied
-parity crops must cover all canvas bins. Numerical and decoded-text parity must
-pass before a bundle is published. Existing destinations are never overwritten.
-Manifests include hashes, preprocessing, decoder settings and saved validation
+Both formats retain the lamp head and decoding settings. Training-only ink and
+semantic-guidance weights are stripped. ONNX exposes `log_probs` and
+`lamp_probs`. Supplied parity crops must cover all canvas bins. Numerical and
+decoded-text parity must pass before a bundle is published, and existing
+destinations are never overwritten.
+
+Manifests include hashes, preprocessing, decoder settings, and saved validation
 metrics/source epoch. The same `SVTR(bundle)` interface predicts with ONNX.
 
-## Safety and artifacts
+## Safety and compatibility
 
-Checkpoint loading is restricted by default. Only an explicit per-operation
-`trusted_legacy=True` / `--trusted-legacy` permits unsafe legacy pickle loading;
-never enable it for an untrusted file. YAML and checkpoint metadata cannot grant
-this permission. `expected_sha256` / `--expected-sha256` verifies checkpoint bytes
-or an ONNX manifest; graph hashes are then checked against the manifest. A hash
-is not an authenticity signature. See [SECURITY.md](SECURITY.md).
+- Checkpoint loading is restricted by default.
+- `--trusted-legacy` / `trusted_legacy=True` is the only way to permit unsafe
+  legacy pickle loading; never use it for an untrusted file.
+- YAML and checkpoint metadata cannot grant that permission.
+- `--expected-sha256` verifies checkpoint bytes or an ONNX manifest; graph
+  hashes are then checked against the manifest. A hash is not an authenticity
+  signature.
+- `security.py` is the only permitted checkpoint-deserialization site.
+- Artifact writes are atomic, run directories are locked against concurrent
+  use, and new names receive numeric suffixes.
+- Run directories store the effective configuration, environment/source
+  fingerprints, splits, history, best/last checkpoints, status, and invocation
+  attempts.
 
-Each run stores its effective configuration, environment/source fingerprints,
-splits, history, best/last checkpoints, status and invocation attempts. Artifact
-writes are atomic, run directories are locked against concurrent use, and new
-names receive numeric suffixes. Use a project folder outside this repository for
-private datasets, logs and checkpoints. The default relative `runs/` remains
-available for callers that choose it.
+Compatibility guarantees for existing nine-view checkpoints:
+
+- State-dict keys are stable.
+- `gate.alpha_floor` and MSR bin metadata are preserved.
+- Config shape and validation are preserved.
+- Decoder metadata from older checkpoints is respected.
+- View order, charset/blank semantics, and canvas geometry remain fixed.
+
+Use a project folder outside this repository for private datasets, logs, and
+checkpoints. See [SECURITY.md](SECURITY.md) and
+[CHECKPOINTS.md](docs/CHECKPOINTS.md) for details.
 
 ## Evidence and limits
 
-The existing checkpoint's lamp audit measured 73.7% complete eight-bit cell
-accuracy using ground-truth-conditioned alignment. That is a head diagnostic,
-not deployment localization accuracy. Lamp fusion did not improve exact match
-on its 100-image test split. The earlier CTC-first run reached 24% exact reading
-accuracy; that result does not establish quality for the new default recipe.
-See [the lamp audit](docs/LAMP_RECONSTRUCTION.md) and dated
-[validation record](docs/VALIDATION.md). Recovery of obscured segments and
-production recognition quality still require fresh held-out evaluation.
+Results are reported here to prevent overclaiming:
 
-A later matched 60-epoch A/B run kept lamps enabled in both arms and added ink
-reconstruction only in B. On the same small test split, FP32 exact match improved
-from 16% to 24% on clean crops and from 9% to 10% on synthetic corruptions. The
-clean gain supports retaining reconstruction; robustness and reliable lamp repair
-remain unproven. See the validation record for controls, defects and limitations.
+- The existing checkpoint's lamp audit measured **73.7% complete eight-bit cell
+  accuracy** using ground-truth-conditioned alignment. That is a head
+  diagnostic, not deployment localization accuracy.
+- Lamp fusion did not improve exact match on its 100-image test split.
+- An earlier CTC-first run reached 24% exact reading accuracy; it does not
+  establish quality for the new default recipe.
+- A matched 60-epoch A/B run with lamps enabled in both arms showed clean exact
+  match improving from 16% to 24% when ink reconstruction was added, and
+  corrupted exact match from 9% to 10%, on a small split.
+- On a later frozen-model benchmark of 1,000 new crops, guarded exact match was
+  **16.5%**, with no aggregate gain over original fusion. Most failures had
+  missing or extra digit cells, which the current digit-only repair cannot fix.
+- A separate 500-image final holdout remains unevaluated.
 
-On a subsequent frozen-model benchmark of 1,000 new crops, guarded exact match
-was **16.5%**, with no aggregate accuracy gain over original fusion. Most failed
-readings had missing or extra digit cells, which the current digit-only repair
-step cannot fix. A separate 500-image final holdout remains unevaluated. The
-failure audit prioritizes cell-count learning and balanced lamp on/off supervision
-over further threshold tweaking; see the validation record for label/review limits.
+The current priorities are cell-count learning and balanced lamp ON/OFF
+supervision, not further threshold tweaking. See
+[LAMP_RECONSTRUCTION.md](docs/LAMP_RECONSTRUCTION.md) and
+[VALIDATION.md](docs/VALIDATION.md) for controls, defects, and limitations.
+
+## Documentation map
+
+| Document | Use it for |
+| --- | --- |
+| [Architecture](docs/ARCHITECTURE.md) | Model/data flow and training-only branches |
+| [Lamp audit](docs/LAMP_RECONSTRUCTION.md) | Segment supervision, independent-cell path, and results |
+| [Checkpoint contracts](docs/CHECKPOINTS.md) | State dict, metadata, and migration rules |
+| [Validation record](docs/VALIDATION.md) | Dated evaluation runs and known defects |
+| [Research basis](docs/RESEARCH.md) | Sources and what they do—and do not—validate |
+| [Security](SECURITY.md) | Checkpoint policy and artifact handling |
+| [Contributing](CONTRIBUTING.md) | Scope, contracts, and review expectations |
+
+## Development
 
 ```bash
-make quality  # Ruff, source contracts and Bandit
-pytest        # CPU/CUDA tests according to available hardware
+make quality    # Ruff, source contracts, Bandit, and pinned-dependency audit
+make assets     # Regenerate docs/assets/pipeline.gif
+uv run --frozen --extra dev python -m pytest -q
 ```
 
-The package retains its existing proprietary metadata and import/CLI names.
-Old checkpoints remain loadable according to their recorded architecture.
+CI checks the lockfile, formatting, static contracts, source security, and
+pinned advisories with immutable action revisions and minimal permissions.
+Static checks are not a substitute for held-out model evaluation, checkpoint
+compatibility tests, or CPU/GPU and ONNX parity runs.
+
+Golden weights and datasets are private artifacts and are not downloaded
+automatically. Tests that require them skip when the fixture is absent.
+
+---
+
+**Private/team use.** Keep customer data, credentials, private checkpoints, and
+machine-specific paths out of commits and screenshots.

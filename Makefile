@@ -1,4 +1,4 @@
-.PHONY: quality lint format security lock
+.PHONY: quality lint format security lock assets
 
 quality: lint security
 	uv run --frozen --only-group quality python tools/check_contracts.py
@@ -16,3 +16,6 @@ security:
 
 lock:
 	uv lock
+
+assets:
+	uv run --frozen python tools/make_readme_gif.py
