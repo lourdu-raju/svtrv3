@@ -1,0 +1,46 @@
+# Larger scratch preset for combined corpora. Supply --data at runtime.
+# Adjust batch/workers to the available hardware; the memory preflight remains active.
+
+views: [luma, clahe, specular_free, lab_a, ink, retinex, saturation, lab_b, local_contrast]
+pad_mode: edge
+aug_level: digital
+crop_jitter: 0.10
+
+# Full fusion from epoch 1: no pretrained trunk to protect, so no luma bypass.
+gate_stride: 4
+gate_open_start: 1
+gate_open_epochs: 0
+gate_open_target: 1.0
+
+backbone_ckpt: null          # scratch
+init_ckpt: null
+epochs: 100
+min_epochs: 15               # scratch CTC sits on the all-blank plateau at first
+patience: 20
+batch: 128
+accum_steps: 2               # effective batch 256
+lr: 3.0e-4
+fresh_lr_mult: 1.0           # nothing is warm-started, so one learning rate
+fresh_modules: ["gate."]
+warmup_epochs: 5
+weight_decay: 1.0e-4
+ema_decay: 0.999
+split: [0.92, 0.04, 0.04]
+group_split: true
+workers: 16
+
+ctc_weight: 1.0
+align_weight: 0.5
+align_warmup_epochs: 40
+align_content_only: true
+sgm_weight: 1.0
+sgm_start_epoch: 5
+sgm_warmup_epochs: 10
+blank_bias: -2.0
+
+# Lamp reconstruction is enabled for new runs using this schedule.
+use_lamps: true
+lamp_mode: aux
+lamp_weight: 0.15
+use_ink: true
+ink_weight: 0.10

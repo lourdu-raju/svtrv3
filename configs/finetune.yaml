@@ -1,0 +1,20 @@
+# Supply a checkpoint with --init-ckpt or SVTR(checkpoint).finetune(...).
+finetune: true
+init_ckpt: null
+backbone_ckpt: null
+device: auto
+epochs: 20
+min_epochs: 0
+patience: 6
+batch: 32
+lr: 5.0e-5
+fresh_lr_mult: 1.0
+warmup_epochs: 1
+compile: false
+
+# Lamp reconstruction is enabled for new runs using this schedule.
+use_lamps: true
+lamp_mode: aux
+lamp_weight: 0.15
+use_ink: true
+ink_weight: 0.10

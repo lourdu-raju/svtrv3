@@ -1,0 +1,49 @@
+# Historical decimal fine-tuning schedule. Dataset and checkpoint paths are supplied by the caller.
+# Use --init-ckpt or SVTR(checkpoint).finetune(...); this preset contains no model weights.
+
+views: [luma, clahe, specular_free, lab_a, ink, retinex, saturation, lab_b, local_contrast]
+pad_mode: edge
+aug_level: digital
+crop_jitter: 0.10
+
+# Gate is already trained and fully open; keep it open.
+gate_stride: 4
+gate_open_start: 1
+gate_open_epochs: 0
+gate_open_target: 1.0
+
+init_ckpt: null  # supply --init-ckpt or SVTR(checkpoint).finetune(...)
+finetune: true
+backbone_ckpt: null
+
+epochs: 12
+min_epochs: 4
+patience: 4
+batch: 128
+accum_steps: 2               # effective batch 256
+lr: 1.0e-4                   # fine-tune: well below the 3e-4 scratch lr
+fresh_lr_mult: 1.0           # whole net is trained; one learning rate
+fresh_modules: []
+warmup_epochs: 1
+weight_decay: 1.0e-4
+ema_decay: 0.999
+min_lr: 1.0e-6
+split: [0.94, 0.03, 0.03]
+group_split: true
+workers: 16
+
+ctc_weight: 1.0
+align_weight: 0.5
+align_warmup_epochs: 8
+align_content_only: true
+sgm_weight: 1.0
+sgm_start_epoch: 2
+sgm_warmup_epochs: 4
+blank_bias: -2.0
+
+# Lamp reconstruction is enabled for new runs using this schedule.
+use_lamps: true
+lamp_mode: aux
+lamp_weight: 0.15
+use_ink: true
+ink_weight: 0.10

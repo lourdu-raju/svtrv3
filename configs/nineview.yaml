@@ -1,0 +1,45 @@
+# Historical warm-start-style recipe. Supply --backbone-ckpt to initialize the trunk.
+# Without a supplied checkpoint this starts randomly; no historical accuracy is implied.
+
+views: [luma, clahe, specular_free, lab_a, ink, retinex, saturation, lab_b, local_contrast]
+pad_mode: edge
+aug_level: digital
+crop_jitter: 0.10
+
+# view gate: identity bypass on luma at epoch 1, floor ramped 0 -> 0.5 over epochs 3..17
+gate_stride: 4
+gate_open_start: 3
+gate_open_epochs: 15
+gate_open_target: 0.5
+
+# warm start from the svtrv2 trunk (260 of 291 tensors transfer)
+backbone_ckpt: null  # supply --backbone-ckpt for the historical warm-start recipe
+epochs: 60
+batch: 128
+accum_steps: 2
+lr: 5.0e-5
+fresh_lr_mult: 10.0
+fresh_modules: ["gate."]
+warmup_epochs: 3
+patience: 12
+min_epochs: 0
+ema_decay: 0.999
+split: [0.92, 0.04, 0.04]
+group_split: true
+
+# losses: CTC + alignment warmup (decays to 0 by epoch 30) + semantic guidance
+ctc_weight: 1.0
+align_weight: 0.5
+align_warmup_epochs: 30
+align_content_only: true
+sgm_weight: 1.0
+sgm_start_epoch: 4
+sgm_warmup_epochs: 8
+blank_bias: -2.0
+
+# Lamp reconstruction is enabled for new runs using this schedule.
+use_lamps: true
+lamp_mode: aux
+lamp_weight: 0.15
+use_ink: true
+ink_weight: 0.10

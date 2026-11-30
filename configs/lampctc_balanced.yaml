@@ -1,0 +1,14 @@
+# Experimental independent cell sequence + balanced ON/OFF supervision.
+# Weights are fitted ONLY on train labels and saved for resume.
+use_lamps: true
+lamp_mode: ctc
+lamp_balance: true
+lamp_balance_weight: 0.10
+lamp_weight: 0.15
+lamp_start_epoch: 1
+lamp_warmup_epochs: 8
+use_ink: true
+ink_weight: 0.10
+ink_start_epoch: 1
+ink_warmup_epochs: 5
+lr: 1.0e-4

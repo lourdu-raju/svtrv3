@@ -1,0 +1,17 @@
+# Experimental factorized blank + eight-lamp CTC; character head remains supervised.
+use_lamps: true
+lamp_mode: ctc
+lamp_weight: 0.50
+lamp_start_epoch: 1
+lamp_warmup_epochs: 5
+use_ink: true
+ink_weight: 0.10
+ink_start_epoch: 1
+ink_warmup_epochs: 5
+gate_open_start: 1
+gate_open_epochs: 0
+gate_open_target: 1.0
+lr: 3.0e-4
+fresh_lr_mult: 1.0
+fresh_modules: []
+backbone_ckpt: null
