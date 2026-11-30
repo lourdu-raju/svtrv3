@@ -1,26 +1,45 @@
-# Build
-*.pdf
-*.dvi
-*.ps
-*.aux
-*.log
-*.out
-*.synctex.gz
-
 # Python
-*.pyc
 __pycache__/
+*.py[cod]
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
-# IDEs
-.vscode/
-.idea/
-*.swp
+# Environments
+.venv/
+venv/
 
-# OS
+# OS/editor
 .DS_Store
+.idea/
+.vscode/
 
-# Results and outputs
-results/
+# Training artifacts
+runs/
 outputs/
-figures/generated/
+wandb/
+*.pth
+*.pt
+*.onnx
+*.ckpt
+
+# Local data
+/data/
+/datasets/
+
+# Credentials and private machine state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+.ssh/
+credentials.*
+
+# Model sidecars and run leases
+*.onnx.data
+*.onnx_data
+*.safetensors
+.run.lock
