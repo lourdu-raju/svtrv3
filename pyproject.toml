@@ -5,11 +5,32 @@ build-backend = "hatchling.build"
 [project]
 name = "svtrv3"
 version = "1.0.0"
-description = "Lamp reconstruction from meter crops with segment supervision, clean-ink reconstruction and SVTRv3."
+description = "Production-ready SVTRv3 for meter OCR: nine-view recognition, seven-segment lamp reconstruction, clean-ink training, safe checkpoints, and ONNX export."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Proprietary" }
 authors = [{ name = "SVTRv3 Contributors" }]
+keywords = [
+  "ocr",
+  "meter-reading",
+  "scene-text-recognition",
+  "seven-segment-display",
+  "lamp-reconstruction",
+  "pytorch",
+  "ctc",
+  "onnx",
+  "model-training",
+  "inference",
+]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
 dependencies = [
   "torch>=2.10",
   "opencv-python>=4.8",
