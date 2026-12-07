@@ -1,0 +1,43 @@
+# Train from scratch: Lamp-CTC head with clean-ink reconstruction.
+#   svtrv3 train --data DATA --config configs/train.yaml --model base
+# Every key is optional; omitted keys take the defaults in svtrv3/config.py.
+
+model: base                 # nano | small | base | medium | large | xlarge
+device: auto                # auto | cpu | cuda | cuda:N
+
+# Schedule
+epochs: 100
+min_epochs: 40              # early stopping cannot fire before this epoch
+patience: 30                # epochs without improvement before stopping
+batch: 32
+accum_steps: 1              # effective batch = batch * accum_steps
+lr: 1.0e-4
+min_lr: 1.0e-5
+warmup_epochs: 3
+weight_decay: 1.0e-4
+ema_decay: 0.999
+workers: 4
+
+# Reading heads
+use_lamps: true
+lamp_mode: ctc              # independent seven-segment reading
+lamp_weight: 0.15
+lamp_start_epoch: 1
+lamp_warmup_epochs: 8
+use_ink: true               # training-only clean-ink reconstruction
+ink_weight: 0.10
+ink_start_epoch: 1
+ink_warmup_epochs: 5
+
+# Character-head auxiliaries
+align_weight: 0.5
+align_warmup_epochs: 60
+sgm_weight: 1.0
+sgm_start_epoch: 30
+sgm_warmup_epochs: 10
+
+# Data
+aug_level: digital
+crop_jitter: 0.10
+split: [0.92, 0.04, 0.04]
+group_split: true           # all photos of one meter stay in one split

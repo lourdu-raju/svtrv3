@@ -1,0 +1,23 @@
+# Adapt a trained checkpoint to new data.  Model size and head come from the checkpoint.
+#   svtrv3 finetune --ckpt best.pth --data DATA --config configs/finetune.yaml
+# A fine-tuning schedule: low learning rate, no alignment or semantic-guidance
+# loss, short warm-ups.
+
+finetune: true
+epochs: 20
+min_epochs: 0
+patience: 6
+batch: 32
+lr: 2.0e-5
+min_lr: 2.0e-6
+warmup_epochs: 2
+
+use_lamps: true
+lamp_mode: ctc
+lamp_weight: 0.15
+lamp_warmup_epochs: 3
+use_ink: true
+ink_weight: 0.10
+
+align_weight: 0.0
+sgm_weight: 0.0

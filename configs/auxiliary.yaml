@@ -1,0 +1,13 @@
+# Alternative head: character CTC reads, an auxiliary lamp head repairs low-margin digits.
+#   svtrv3 train --data DATA --config configs/auxiliary.yaml
+# The default recipe is configs/train.yaml.
+
+use_lamps: true
+lamp_mode: aux
+lamp_weight: 0.15
+lamp_alignment: posterior
+lamp_start_epoch: 1
+lamp_warmup_epochs: 8
+decode_repair_margin: 0.5
+use_ink: true
+ink_weight: 0.10

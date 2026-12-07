@@ -1,0 +1,19 @@
+# Start a Lamp-CTC model from a checkpoint trained with the auxiliary lamp head.
+#   svtrv3 train --data DATA --config configs/transfer.yaml --backbone-ckpt aux_best.pth
+# The eight segment channels are copied; the new blank channel starts fresh.
+# Only the lamp head trains for the first three epochs, then everything unfreezes.
+
+use_lamps: true
+lamp_mode: ctc
+lamp_transfer: true
+lamp_head_warmup_epochs: 3
+lamp_weight: 0.15
+lamp_start_epoch: 1
+lamp_warmup_epochs: 3
+use_ink: true
+ink_weight: 0.10
+ink_start_epoch: 1
+ink_warmup_epochs: 0
+align_weight: 0.0
+sgm_weight: 0.0
+lr: 1.0e-4

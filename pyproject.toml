@@ -1,0 +1,90 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "svtrv3"
+version = "2.0.0"
+description = "SVTRv3 meter-reading engine: nine-view recognition with a seven-segment Lamp-CTC head, six model sizes, training, evaluation, inference and export."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "Lourdu Raju" }]
+maintainers = [{ name = "Lourdu Raju" }]
+keywords = [
+  "ocr",
+  "meter-reading",
+  "scene-text-recognition",
+  "seven-segment-display",
+  "lamp-reconstruction",
+  "pytorch",
+  "ctc",
+  "onnx",
+  "model-training",
+  "inference",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Operating System :: POSIX :: Linux",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
+dependencies = [
+  "torch>=2.10",
+  "opencv-python>=4.8",
+  "numpy>=1.26",
+  "pillow>=12.1",
+  "pyyaml>=6.0",
+  "tqdm>=4.66",
+  "albumentations>=1.4",
+]
+
+[project.optional-dependencies]
+export = [
+  "onnx>=1.16",
+  "onnxruntime>=1.18",
+]
+export-gpu = [
+  "onnx>=1.16",
+  "onnxruntime-gpu>=1.18; platform_system == 'Linux'",
+]
+dev = [
+  "pytest>=8.2",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+svtrv3 = "svtrv3.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/svtrv3"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q -p no:cacheprovider"
+filterwarnings = [
+  "ignore::DeprecationWarning",
+  "ignore::UserWarning",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
+
+[dependency-groups]
+quality = ["ruff>=0.17.6", "bandit[toml]>=1.8", "pip-audit>=2.7"]
+
+[tool.bandit]
+# Randomness here is image augmentation, never credential/token generation.
+skips = ["B311"]

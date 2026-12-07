@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Environments
+.venv/
+venv/
+
+# OS/editor
+.DS_Store
+.idea/
+.vscode/
+
+# Training artifacts
+runs/
+outputs/
+wandb/
+*.pth
+*.pt
+*.onnx
+*.ckpt
+
+# Local data
+/data/
+/datasets/
+
+# Credentials and private machine state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+.ssh/
+credentials.*
+
+# Model sidecars and run leases
+*.onnx.data
+*.onnx_data
+*.safetensors
+.run.lock
