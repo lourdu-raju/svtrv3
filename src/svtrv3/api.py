@@ -42,6 +42,27 @@ class SVTR:
             )
         return self.checkpoint
 
+    def recipe(self, config: str | Path | None = None, **overrides: Any) -> dict[str, Any]:
+        """The validated recipe ``train`` would use: defaults, then YAML, then overrides."""
+        overrides.setdefault("trusted_legacy", self.trusted_legacy)
+        if self.checkpoint and Path(self.checkpoint).expanduser().is_dir():
+            raise ValueError(
+                "ONNX bundles are inference-only; fine-tuning requires a PyTorch checkpoint"
+            )
+        if self.checkpoint and "init_ckpt" not in overrides:
+            overrides["init_ckpt"] = self.checkpoint
+            overrides.setdefault("finetune", True)
+        if overrides.get("finetune") and config is None:
+            for key, value in {
+                "lr": 5e-5,
+                "epochs": 20,
+                "min_epochs": 0,
+                "patience": 6,
+                "warmup_epochs": 1,
+            }.items():
+                overrides.setdefault(key, value)
+        return load_config(str(config) if config else None, **overrides)
+
     def train(
         self,
         data: str | Path,
@@ -59,23 +80,7 @@ class SVTR:
                     "Resume restores its saved recipe; omit config and use resume(run=...) for explicit run controls"
                 )
             return self.resume(Path(project) / name, data=data, callbacks=callbacks, **overrides)
-        if self.checkpoint and Path(self.checkpoint).expanduser().is_dir():
-            raise ValueError(
-                "ONNX bundles are inference-only; fine-tuning requires a PyTorch checkpoint"
-            )
-        if self.checkpoint and "init_ckpt" not in overrides:
-            overrides["init_ckpt"] = self.checkpoint
-            overrides.setdefault("finetune", True)
-        if overrides.get("finetune") and config is None:
-            for key, value in {
-                "lr": 5e-5,
-                "epochs": 20,
-                "min_epochs": 0,
-                "patience": 6,
-                "warmup_epochs": 1,
-            }.items():
-                overrides.setdefault(key, value)
-        cfg = load_config(str(config) if config else None, **overrides)
+        cfg = self.recipe(config, **overrides)
         self.close()
         self.trainer = Trainer(cfg, callbacks=callbacks)
         best = self.trainer.fit(str(data), str(project), name)

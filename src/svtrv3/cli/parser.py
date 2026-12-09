@@ -7,20 +7,29 @@ import argparse
 from .. import __author__, __version__
 from ..config import MODEL_NAMES
 from ..engine.progress import MODES
-from . import commands
+from . import commands, manage
 
 EXAMPLES = """\
 examples:
   svtrv3 check --data DATA                         verify the machine and the dataset
   svtrv3 models                                    list the six model sizes
   svtrv3 train --data DATA --model small           train from scratch
+  svtrv3 train --data DATA --dry-run               check the plan without training
   svtrv3 finetune --ckpt best.pth --data DATA      adapt trained weights
-  svtrv3 resume --run runs/exp                     continue an interrupted run
+  svtrv3 resume --run latest                       continue the most recent run
+  svtrv3 runs                                      list runs and their best results
+  svtrv3 status --run exp --watch 60               follow a run while it trains
+  svtrv3 test --run exp                            score a run's best.pth on its test split
   svtrv3 val --ckpt best.pth --data DATA           measure accuracy
   svtrv3 predict --ckpt best.pth --src CROPS --out readings.jsonl
   svtrv3 export --ckpt best.pth --out model.pth    strip training-only weights
   svtrv3 benchmark --model base --device cpu       measure speed
+  svtrv3 config --model small --out my.yaml        write a full recipe to edit
+
+A run can be given as a folder, as a name inside --project, or as "latest".
 """
+
+RUN_HELP = "run folder, run name inside --project, or 'latest'"
 
 
 class _Formatter(argparse.ArgumentDefaultsHelpFormatter, argparse.RawDescriptionHelpFormatter):
@@ -70,11 +79,33 @@ def _common(parser: argparse.ArgumentParser, *, device: bool = True) -> None:
     )
 
 
-def _recipe(parser: argparse.ArgumentParser, *, scratch: bool) -> None:
-    parser.add_argument("--data", required=True, help="dataset folder with images/ and labels.txt")
-    parser.add_argument("--config", help="YAML recipe; command-line options override it")
+def _project(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--project", default="runs", help="folder that holds run directories")
-    parser.add_argument("--name", default="exp" if scratch else "finetune", help="run name")
+
+
+def _weights(parser: argparse.ArgumentParser, what: str, *, project: bool = True) -> None:
+    """``--ckpt FILE`` or ``--run RUN`` (that run's best.pth); exactly one is required."""
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--ckpt", help=what)
+    source.add_argument("--run", help=f"use best.pth of this run: {RUN_HELP}")
+    if project:
+        _project(parser)
+
+
+def _recipe(parser: argparse.ArgumentParser, *, scratch: bool, run: bool = True) -> None:
+    if run:
+        parser.add_argument(
+            "--data", required=True, help="dataset folder with images/ and labels.txt"
+        )
+    parser.add_argument("--config", help="YAML recipe; command-line options override it")
+    if run:
+        _project(parser)
+        parser.add_argument("--name", default="exp" if scratch else "finetune", help="run name")
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="check the recipe, dataset and splits and print the plan; train nothing",
+        )
     group = parser.add_argument_group("recipe overrides")
     if scratch:
         group.add_argument(
@@ -88,6 +119,23 @@ def _recipe(parser: argparse.ArgumentParser, *, scratch: bool) -> None:
     group.add_argument("--lr", type=_positive_float, help="peak learning rate")
     group.add_argument("--workers", type=_non_negative_int, help="data-loading processes")
     group.add_argument("--seed", type=_non_negative_int, help="random seed")
+    group.add_argument(
+        "--patience", type=_positive_int, help="stop after this many epochs without a new best"
+    )
+    group.add_argument(
+        "--min-epochs", type=_non_negative_int, help="never stop early before this epoch"
+    )
+    group.add_argument(
+        "--splits",
+        metavar="DIR",
+        help="folder with train.txt, val.txt and test.txt (one image name per line)",
+    )
+    group.add_argument(
+        "--balance",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="draw rare reading shapes more often during training",
+    )
     group.add_argument(
         "--amp",
         action=argparse.BooleanOptionalAction,
@@ -137,22 +185,35 @@ def build_parser() -> argparse.ArgumentParser:
     _common(train)
 
     finetune = command("finetune", commands.finetune, "Start a new run from a trained checkpoint")
-    finetune.add_argument("--ckpt", required=True, help="checkpoint to adapt")
+    _weights(finetune, "checkpoint to adapt", project=False)
     _recipe(finetune, scratch=False)
     _common(finetune)
 
     resume = command("resume", commands.resume, "Continue a run from its last.pth and saved recipe")
-    resume.add_argument("--run", required=True, help="run directory (or its last.pth)")
+    resume.add_argument("--run", required=True, help=f"{RUN_HELP} (or a last.pth file)")
+    _project(resume)
     resume.add_argument("--data", help="dataset path if it moved; split membership must match")
     resume.add_argument("--epochs", type=_positive_int, help="target total epochs, not extra ones")
     resume.add_argument("--workers", type=_non_negative_int, help="data-loading processes")
     resume.add_argument("--reset-patience", action="store_true", help="clear early-stop patience")
     resume.add_argument("--allow-busy-gpu", action="store_true", help="train on an occupied GPU")
+    resume.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="check that the run can continue and print the plan; train nothing",
+    )
     _common(resume)
 
-    val = command("val", commands.val, "Measure a checkpoint's accuracy on a dataset split")
-    val.add_argument("--ckpt", required=True, help="checkpoint to evaluate")
-    val.add_argument("--data", required=True, help="dataset folder with images/ and labels.txt")
+    val = command(
+        "val",
+        commands.val,
+        "Measure a checkpoint's accuracy on a dataset split",
+        aliases=["test"],
+    )
+    _weights(val, "checkpoint to evaluate")
+    val.add_argument(
+        "--data", help="dataset folder with images/ and labels.txt (default with --run: its own)"
+    )
     val.add_argument(
         "--split",
         default="test",
@@ -166,7 +227,7 @@ def build_parser() -> argparse.ArgumentParser:
     _common(val)
 
     predict = command("predict", commands.predict, "Read meter crops")
-    predict.add_argument("--ckpt", required=True, help="checkpoint file or exported ONNX folder")
+    _weights(predict, "checkpoint file or exported ONNX folder")
     predict.add_argument("--src", required=True, help="image file or folder of crops")
     predict.add_argument("--out", required=True, help="output file")
     predict.add_argument(
@@ -201,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     _common(predict)
 
     export = command("export", commands.export, "Write an inference checkpoint or ONNX bundle")
-    export.add_argument("--ckpt", required=True, help="training checkpoint to export")
+    _weights(export, "training checkpoint to export")
     export.add_argument("--out", required=True, help="output file (checkpoint) or folder (onnx)")
     export.add_argument(
         "--format", choices=["checkpoint", "onnx"], default="checkpoint", help="output format"
@@ -216,9 +277,37 @@ def build_parser() -> argparse.ArgumentParser:
     info = command("info", commands.info, "Describe a checkpoint or a model size")
     target = info.add_mutually_exclusive_group()
     target.add_argument("--ckpt", help="checkpoint to describe")
+    target.add_argument("--run", help=f"describe best.pth of this run: {RUN_HELP}")
     target.add_argument("--model", choices=MODEL_NAMES, help="model size to describe")
+    _project(info)
     info.add_argument("--json", action="store_true", help="print raw JSON")
     _common(info, device=False)
+
+    runs = command("runs", manage.runs, "List the runs in a project folder")
+    _project(runs)
+    runs.add_argument("--json", action="store_true", help="print raw JSON")
+
+    status = command("status", manage.status, "Show a run's progress, best result and time left")
+    status.add_argument("--run", default="latest", help=RUN_HELP)
+    _project(status)
+    status.add_argument(
+        "--last", type=_positive_int, default=8, help="how many recent epochs to list"
+    )
+    status.add_argument(
+        "--watch",
+        type=_positive_float,
+        metavar="SECONDS",
+        help="keep checking this often and print each new epoch until the run stops",
+    )
+    status.add_argument("--json", action="store_true", help="print raw JSON")
+
+    config = command("config", manage.config, "Print the full recipe a training command would use")
+    config.add_argument(
+        "--finetune", action="store_true", help="start from the fine-tuning defaults"
+    )
+    config.add_argument("--out", help="write the recipe to this YAML file instead of printing")
+    config.add_argument("--json", action="store_true", help="print raw JSON instead of YAML")
+    _recipe(config, scratch=True, run=False)
 
     models = command("models", commands.models, "List the six model sizes")
     models.add_argument("--json", action="store_true", help="print raw JSON")

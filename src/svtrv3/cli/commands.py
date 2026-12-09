@@ -29,6 +29,15 @@ def _table(rows: list[list[str]], header: list[str]) -> str:
     return "\n".join([line(header), "  " + "  ".join("-" * w for w in widths), *map(line, rows)])
 
 
+def _weights(args: argparse.Namespace) -> str | None:
+    """The checkpoint named by ``--ckpt``, or best.pth of the run named by ``--run``."""
+    if getattr(args, "run", None):
+        from ..engine.runs import find_run
+
+        return str(find_run(args.run, args.project, needs="best.pth") / "best.pth")
+    return args.ckpt
+
+
 def _recipe_overrides(args: argparse.Namespace) -> dict[str, Any]:
     """Recipe values given on the command line; ``--set`` is parsed as YAML scalars."""
     import yaml
@@ -49,6 +58,9 @@ def _recipe_overrides(args: argparse.Namespace) -> dict[str, Any]:
         "lr",
         "workers",
         "seed",
+        "patience",
+        "min_epochs",
+        "balance",
         "amp",
         "compile",
         "device",
@@ -58,7 +70,9 @@ def _recipe_overrides(args: argparse.Namespace) -> dict[str, Any]:
         value = getattr(args, key, None)
         if value is not None:
             values[key] = value
-    if args.allow_busy_gpu:
+    if getattr(args, "splits", None):
+        values["split_source_dir"] = args.splits
+    if getattr(args, "allow_busy_gpu", False):
         values["allow_busy_gpu"] = True
     if args.trusted_legacy:
         values["trusted_legacy"] = True
@@ -68,21 +82,37 @@ def _recipe_overrides(args: argparse.Namespace) -> dict[str, Any]:
 def train(args: argparse.Namespace) -> int:
     from ..api import SVTR
 
-    SVTR().train(args.data, args.config, args.project, args.name, **_recipe_overrides(args))
+    model, overrides = SVTR(), _recipe_overrides(args)
+    if args.dry_run:
+        from ..engine.runs import training_plan
+        from .manage import print_plan
+
+        recipe = model.recipe(args.config, **overrides)
+        print_plan("train", training_plan(args.data, recipe, args.project, args.name))
+        return 0
+    model.train(args.data, args.config, args.project, args.name, **overrides)
     return 0
 
 
 def finetune(args: argparse.Namespace) -> int:
     from ..api import SVTR
 
-    SVTR(args.ckpt, trusted_legacy=args.trusted_legacy).finetune(
-        args.data, args.config, args.project, args.name, **_recipe_overrides(args)
-    )
+    model = SVTR(_weights(args), trusted_legacy=args.trusted_legacy)
+    overrides = _recipe_overrides(args)
+    if args.dry_run:
+        from ..engine.runs import training_plan
+        from .manage import print_plan
+
+        recipe = model.recipe(args.config, finetune=True, **overrides)
+        print_plan("finetune", training_plan(args.data, recipe, args.project, args.name))
+        return 0
+    model.finetune(args.data, args.config, args.project, args.name, **overrides)
     return 0
 
 
 def resume(args: argparse.Namespace) -> int:
     from ..api import SVTR
+    from ..engine.runs import find_run
 
     overrides: dict[str, Any] = {
         key: getattr(args, key)
@@ -92,7 +122,17 @@ def resume(args: argparse.Namespace) -> int:
     overrides.update(trusted_legacy=args.trusted_legacy, resume_reset_patience=args.reset_patience)
     if args.allow_busy_gpu:
         overrides["allow_busy_gpu"] = True
-    SVTR().resume(args.run, data=args.data, **overrides)
+    # A checkpoint file goes through unchanged so a best.pth is refused, not resumed.
+    run = (
+        args.run
+        if Path(args.run).expanduser().is_file()
+        else find_run(args.run, args.project, needs="last.pth")
+    )
+    if args.dry_run:
+        from .manage import print_resume_plan
+
+        return print_resume_plan(run, overrides, args.data)
+    SVTR().resume(run, data=args.data, **overrides)
     return 0
 
 
@@ -128,8 +168,17 @@ def val(args: argparse.Namespace) -> int:
     from ..api import SVTR
     from ..utils.artifacts import write_json
 
-    metrics = SVTR(args.ckpt, trusted_legacy=args.trusted_legacy).val(
-        args.data,
+    ckpt, data = _weights(args), args.data
+    if data is None:
+        if not args.run:
+            raise ValueError("--data is required with --ckpt")
+        from ..engine.runs import run_summary
+
+        data = run_summary(Path(ckpt).parent)["data"]
+        if data is None:
+            raise ValueError("This run does not record its dataset; pass --data")
+    metrics = SVTR(ckpt, trusted_legacy=args.trusted_legacy).val(
+        data,
         split=args.split,
         batch=args.batch,
         workers=args.workers,
@@ -140,7 +189,7 @@ def val(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json(metrics)
         return 0
-    print(f"\n  {args.ckpt}\n  {args.split} split of {args.data}  ({int(metrics['n']):,} images)\n")
+    print(f"\n  {ckpt}\n  {args.split} split of {data}  ({int(metrics['n']):,} images)\n")
     rows = [
         ["exact match", f"{metrics['exact']:.2%}", "whole reading correct, decimal included"],
         ["digits only", f"{metrics['digits']:.2%}", "correct after removing the decimal point"],
@@ -169,7 +218,7 @@ def predict(args: argparse.Namespace) -> int:
     unreadable: list[str] = []
     too_small = 0
     with (
-        SVTR(args.ckpt, trusted_legacy=args.trusted_legacy) as model,
+        SVTR(_weights(args), trusted_legacy=args.trusted_legacy) as model,
         atomic_path(args.out) as temporary,
         temporary.open("w", newline="", encoding="utf-8") as handle,
         Progress(desc="predict", total=total, unit="img") as progress,
@@ -259,7 +308,7 @@ def export(args: argparse.Namespace) -> int:
             "parity_dir": args.parity_dir,
             "parity_n": args.parity_n,
         }
-    result = SVTR(args.ckpt, trusted_legacy=args.trusted_legacy).export(
+    result = SVTR(_weights(args), trusted_legacy=args.trusted_legacy).export(
         args.out, format=args.format, **options
     )
     _emit_json(result)
@@ -272,6 +321,7 @@ def info(args: argparse.Namespace) -> int:
     from ..engine.checkpoints import load_checkpoint
     from ..models.variants import build_model, count_parameters
 
+    args.ckpt = _weights(args)
     if args.ckpt:
         net, saved = load_checkpoint(
             args.ckpt, torch.device("cpu"), train_heads=False, trusted_legacy=args.trusted_legacy

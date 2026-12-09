@@ -223,6 +223,8 @@ class TrainingConfig:
     eval_ema: bool = True
     split: tuple[float, float, float] | list[float] = (0.92, 0.04, 0.04)
     group_split: bool = True
+    balance: bool = False
+    balance_power: float = 0.5
     split_source_dir: str | None = None
     gpu_safe_fraction: float = 0.80
     gpu_budget_gib: int = 48
@@ -423,6 +425,11 @@ def validate_recipe(cfg: Mapping[str, Any]) -> None:
         cfg["lamp_mode"] != "ctc" or not cfg["use_lamps"]
     ):
         raise ValueError("lamp_head_warmup_epochs requires an active lamp-CTC head")
+    if not isinstance(cfg.get("balance", False), bool):
+        raise ValueError("balance must be a boolean")
+    power = cfg.get("balance_power", 0.5)
+    if isinstance(power, bool) or not isinstance(power, (int, float)) or not 0 <= power <= 1:
+        raise ValueError("balance_power must be between 0 and 1")
     if not isinstance(cfg.get("lamp_balance", False), bool):
         raise ValueError("lamp_balance must be a boolean")
     if cfg.get("lamp_state_weights") is not None:

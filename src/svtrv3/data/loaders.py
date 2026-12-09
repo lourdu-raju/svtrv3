@@ -11,7 +11,7 @@ from torch.utils.data import DataLoader
 
 from ..decoding.codec import CTCCodec
 from ..decoding.segments import cells_to_text, text_to_cells
-from .batching import MSRBatchSampler, collate_fn
+from .batching import MSRBatchSampler, collate_fn, label_balance_weights
 from .dataset import MultiViewMeterDataset
 from .manifest import parse_manifest
 from .splits import _load_or_make_splits
@@ -63,10 +63,20 @@ def build_loaders(
         kw["prefetch_factor"] = int(cfg.get("prefetch_factor", 2))
     # Recreate workers each epoch so set_epoch reaches every worker copy.
     train_ds = MultiViewMeterDataset(images_dir, splits["train"], cfg, True, codec)
+    weights = None
+    if cfg.get("balance"):
+        weights = label_balance_weights(
+            [sample.label for sample in train_ds.samples], float(cfg.get("balance_power", 0.5))
+        )
     train_loader = DataLoader(
         train_ds,
         batch_sampler=MSRBatchSampler(
-            train_ds, cfg["batch"], shuffle=True, drop_last=False, seed=cfg.get("seed", 42)
+            train_ds,
+            cfg["batch"],
+            shuffle=True,
+            drop_last=False,
+            seed=cfg.get("seed", 42),
+            weights=weights,
         ),
         **kw,
     )

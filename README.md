@@ -118,11 +118,15 @@ svtrv3 check
 # 1. Verify the machine and audit the dataset
 svtrv3 check --data /path/to/dataset
 
-# 2. Train (base size, Lamp-CTC head)
+# 2. Train (base size, Lamp-CTC head); add --dry-run first to check the plan
 svtrv3 train --data /path/to/dataset --name first
 
+#    From another terminal: follow it, or continue it if it was interrupted
+svtrv3 status --run first --watch 60
+svtrv3 resume --run first
+
 # 3. Measure it on the held-out test split
-svtrv3 val --ckpt runs/first/best.pth --data /path/to/dataset
+svtrv3 test --run first
 
 # 4. Read new crops
 svtrv3 predict --ckpt runs/first/best.pth --src /path/to/crops --out readings.jsonl
@@ -233,17 +237,32 @@ finding:
 Add `--deep` to decode every image fully instead of reading headers, which
 also catches truncated files.
 
+Real meter data is lopsided: most readings have six digits and start with
+zero. `--set balance=true` draws rare digit counts, decimal readings and
+non-zero starts more often during training, and stops one repeated reading
+such as `000000` from dominating. No image is removed and the epoch length is
+unchanged. `balance_power` sets the strength: 0 keeps the data as collected,
+1 draws every kind of reading equally often (default 0.5).
+
 ## Command line
 
 `svtrv3 --help` lists the commands and `svtrv3 <command> --help` documents
-every option. All commands accept `--device` and `--progress`.
+every option. Commands that use a model accept `--device` and `--progress`.
+
+Wherever a command takes a run, `--run` accepts a folder (`runs/first`), a
+name inside `--project` (`first`), or `latest` for the most recent one.
+Commands that need weights take either `--ckpt FILE` or `--run RUN`, which
+means that run's `best.pth`.
 
 | Command | Purpose |
 | --- | --- |
 | `train` | Train a new model |
 | `finetune` | Start a new run from a trained checkpoint |
 | `resume` | Continue an interrupted run exactly where it stopped |
-| `val` | Measure a checkpoint on a dataset split |
+| `val`, `test` | Measure a checkpoint on a dataset split (two names, one command) |
+| `runs` | List the runs in a folder with their state and best result |
+| `status` | Show one run's progress, best epoch and time left; `--watch` follows it |
+| `config` | Print or save the full recipe a training command would use |
 | `predict` | Read crops into a JSONL or CSV file |
 | `export` | Write an inference checkpoint or an ONNX bundle |
 | `info` | Describe a checkpoint or a model size |
@@ -264,6 +283,10 @@ svtrv3 train --data DATA --model small --epochs 60 --batch 64 --lr 3e-4 --name s
 | `--config` | YAML recipe; command-line options override it |
 | `--project`, `--name` | Output goes to `PROJECT/NAME` (default `runs/exp`) |
 | `--epochs`, `--batch`, `--accum-steps`, `--lr`, `--workers`, `--seed` | Common recipe values |
+| `--patience`, `--min-epochs` | Early stopping: epochs without a new best, and the earliest epoch it may stop |
+| `--splits DIR` | Use your own `train.txt`, `val.txt`, `test.txt` (one image name per line) |
+| `--balance` / `--no-balance` | Draw rare reading shapes more often |
+| `--dry-run` | Check the recipe, dataset and splits, print the plan, train nothing |
 | `--amp` / `--no-amp` | Mixed precision on CUDA |
 | `--compile` | `torch.compile` the training forward pass |
 | `--init-ckpt`, `--backbone-ckpt` | Start from existing weights |
@@ -274,6 +297,10 @@ A run directory contains `best.pth`, `last.pth`, `config.json`, `history.json`,
 `splits/`, `status.json`, `environment.json` and, when a test split exists,
 `test.json`.
 
+`--dry-run` reads the dataset, builds or validates the splits and prints the
+run folder, image counts, device and schedule. It writes nothing, so it is the
+quick way to catch a wrong path or a bad split file before a long run.
+
 </details>
 
 <details>
@@ -283,8 +310,9 @@ A run directory contains `best.pth`, `last.pth`, `config.json`, `history.json`,
 svtrv3 finetune --ckpt best.pth --data NEW_DATA --config configs/finetune.yaml --name adapted
 ```
 
-Takes the same options as `train` except the ones that choose weights. The
-model size and lamp-head type always come from the checkpoint.
+Takes the same options as `train` except the ones that choose weights, and
+`--run RUN` in place of `--ckpt` to start from a run's `best.pth`. The model
+size and lamp-head type always come from the checkpoint.
 
 </details>
 
@@ -294,20 +322,26 @@ model size and lamp-head type always come from the checkpoint.
 ```bash
 svtrv3 resume --run runs/small-60
 svtrv3 resume --run runs/small-60 --epochs 90
+svtrv3 resume --run latest --dry-run
 ```
 
 Restores weights, optimizer, schedule, moving average, random state and the
 saved recipe. `--epochs` is the new total, not an addition. Only run controls
-can change on resume; a different recipe is a fine-tune.
+can change on resume; a different recipe is a fine-tune. `--dry-run` checks
+that the run can continue and prints where it would pick up.
 
 </details>
 
 <details>
-<summary><b><code>val</code></b> — measure a checkpoint</summary>
+<summary><b><code>val</code>, <code>test</code></b> — measure a checkpoint</summary>
 
 ```bash
 svtrv3 val --ckpt best.pth --data DATA --split test --out metrics.json
+svtrv3 test --run small-60
 ```
+
+With `--run`, the checkpoint is that run's `best.pth` and the dataset is the
+one the run trained on, so `--data` is only needed for a different dataset.
 
 `--split` is `train`, `val`, `test` (the run's saved split) or `all` (every
 labelled image, for an independent dataset).
@@ -318,6 +352,40 @@ split: the expected calibration error, and for each target accuracy (90, 95,
 accepts. Use it to pick a review threshold for your own data. With the
 Lamp-CTC head it also reports how often both heads agree and the accuracy in
 each case. `--json` and `--out` carry the full report under `confidence`.
+
+</details>
+
+<details>
+<summary><b><code>runs, status</code></b> — see what your runs are doing</summary>
+
+```bash
+svtrv3 runs
+svtrv3 status --run small-60
+svtrv3 status --run latest --watch 60
+```
+
+`runs` lists every run in `--project` (default `runs`): state, epoch, best
+validation exact match and test result. `status` shows one run in detail: the
+best epoch, epochs since then against the patience, speed, an estimate of the
+training time left, the last epochs, and the `resume` command when the run can
+be continued. A run whose process died without a record shows as `stopped`.
+`--watch SECONDS` prints each new epoch until the run ends; Ctrl-C stops the
+watching, never the training. Both commands only read the run's files and
+accept `--json`.
+
+</details>
+
+<details>
+<summary><b><code>config</code></b> — print the recipe a command would use</summary>
+
+```bash
+svtrv3 config --model small --epochs 60 --balance
+svtrv3 config --finetune --out my-finetune.yaml
+```
+
+Prints every recipe key with its final value after defaults, `--config` and
+the command-line options are applied. `--out` saves it as a YAML file to edit
+and pass back with `--config`.
 
 </details>
 

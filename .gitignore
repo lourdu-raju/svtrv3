@@ -27,6 +27,7 @@ wandb/
 # Local data
 /data/
 /datasets/
+/dataset/
 
 # Credentials and private machine state
 .env

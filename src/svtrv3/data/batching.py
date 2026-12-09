@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterator, Sequence
 
 import torch
 from torch.utils.data import Sampler
@@ -11,6 +12,34 @@ from torch.utils.data import Sampler
 from ..decoding.segments import char_to_cell, text_to_lamps
 from .dataset import MultiViewMeterDataset
 from .records import RecognitionBatch
+
+REPEAT_CAP = 50  # one exact reading contributes at most this many draws' worth of weight
+
+
+def label_balance_weights(labels: Sequence[str], power: float = 0.5) -> list[float]:
+    """Sampling weight per label, so rare kinds of reading are drawn more often.
+
+    Readings are grouped by digit count, whether they have a decimal point and
+    whether they start with zero.  A group seen ``n`` times gets weight
+    ``n ** -power``: 0 leaves the data as it is, 1 draws every group equally.
+    A reading repeated more than ``REPEAT_CAP`` times (``000000``) is scaled
+    down so its copies together count as ``REPEAT_CAP``.  The mean weight is 1.
+    """
+    if not 0.0 <= power <= 1.0:
+        raise ValueError("power must be between 0 and 1")
+    if not labels:
+        return []
+
+    def group(label: str) -> tuple[int, bool, bool]:
+        return (len(label.replace(".", "")), "." in label, label.startswith("0"))
+
+    groups = Counter(group(label) for label in labels)
+    repeats = Counter(labels)
+    weights = [
+        groups[group(label)] ** -power * min(1.0, REPEAT_CAP / repeats[label]) for label in labels
+    ]
+    mean = sum(weights) / len(weights)
+    return [weight / mean for weight in weights]
 
 
 class MSRBatchSampler(Sampler):
@@ -23,6 +52,7 @@ class MSRBatchSampler(Sampler):
         shuffle: bool = True,
         drop_last: bool = True,
         seed: int = 42,
+        weights: Sequence[float] | None = None,
     ) -> None:
         self.dataset = dataset
         self.batch_size = int(batch_size)
@@ -31,6 +61,9 @@ class MSRBatchSampler(Sampler):
         self.shuffle = shuffle
         self.drop_last = drop_last
         self.seed = seed
+        if weights is not None and len(weights) != len(dataset):
+            raise ValueError("weights must have one entry per sample")
+        self.weights = list(weights) if weights is not None else None
         self.epoch = 0
         self._cache: list[list[int]] | None = None
 
@@ -47,7 +80,10 @@ class MSRBatchSampler(Sampler):
             idx = list(indices)
             if not idx:
                 continue
-            if self.shuffle:
+            if self.weights is not None:
+                # Same epoch length, drawn with replacement by weight.
+                idx = rng.choices(idx, weights=[self.weights[i] for i in idx], k=len(idx))
+            elif self.shuffle:
                 rng.shuffle(idx)
             for start in range(0, len(idx), self.batch_size):
                 chunk = idx[start : start + self.batch_size]
